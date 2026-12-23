@@ -116,7 +116,8 @@ first: the drill needs a bundle to restore.
 4. **Drill host.**
    1. Check out the repo to `/opt/hippocampus`.
    2. Build the image: `docker build -f infra/backup/drill.Dockerfile -t hippo-drill:latest infra/backup`.
-   3. Copy `drill.env.example` to `/etc/hippocampus-drill/drill.env` and fill it in.
+   3. Copy `drill.env.example` to `/etc/hippocampus-drill/drill.env` and fill it in. Uncomment
+      `NOTIFY` with the real path, or its alerts reach the journal only.
    4. Import the drill private key into `/var/lib/hippocampus-drill/gnupg`.
    5. Write the passphrase file. The drill key must have no passphrase: the drill runs
       gpg unattended, and a passphrase fails every drill at decrypt.
