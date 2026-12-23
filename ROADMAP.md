@@ -165,6 +165,8 @@
   - **Watch:** the SDK's `normalizeObjectSchema` only unwraps raw shapes and ZodObjects (CLAUDE.md gotcha: a `ZodEffects` silently empties `tools/list`), and zod 4's object internals differ, so `tools/list` must still advertise every param. Tripwires that must stay green: `tests/param-normalization.test.ts` (TOOL_PARAMS vs live `tools/list`), `tests/importance-range.test.ts`, the strict-tool tests and `tests/mcp-body-limit.test.ts`. `src/config.ts` also uses zod for env, including the blank-string handling (CLAUDE.md compose gotcha).
   - **Done:** zod ≥ 4.6.6 in the lockfile; `tools/list` param names and types identical to before; full suite green; `.max()` added to `merge.observation_ids`; #83/#89 closed by the bump.
   - **Learn:** whether `.max()` short-circuits on zod 4 (on zod 3 it measured useless).
+- [ ] **Move to hono 5 before the end of April 2027** [session]. hono 4 gets security fixes only until then (honojs/hono#5707), and hono carries the OAuth and `/mcp` routes. Blocked for now: the MCP SDK (1.32.3) still depends on hono ^4, so hono 5 would install a second copy.
+  - **Done:** hono 5 in the lockfile as a single copy (`@hono/node-server` and the MCP SDK must both accept it), full suite green, and the auth, body-limit and rate-limit tests unchanged.
 - Decide fate of `linkedin-data-export-reminder` (the DMA pipeline replaced it; keep disabled as a fallback, or delete the entity + dir).
 - Commit or explain `scripts/health-check.sh` (untracked ops tooling — commit with an invocation note, or move to the deploy repo).
 - Move `test-all-tools.ts` + `test-export.ts` out of repo root into `tests/` / `scripts/`.
