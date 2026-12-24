@@ -25,7 +25,7 @@ const TOOL_PARAMS: Record<string, Set<string>> = {
   recall: new Set(['query', 'limit', 'type', 'since', 'kind', 'spread', 'format']),
   forget: new Set(['entity', 'observation_id', 'content']),
   update: new Set(['entity', 'old_content', 'new_content', 'kind']),
-  context: new Set(['topic', 'depth']),
+  context: new Set(['topic', 'depth', 'max_chars', 'offset']),
   get_observation: new Set(['observation_id']),
   merge: new Set(['observation_ids', 'content']),
   merge_entities: new Set(['source_entities', 'target_entity', 'target_type']),
@@ -64,6 +64,9 @@ const SEMANTIC_ALIASES: Record<string, Record<string, string>> = {
 // results, never a false "everything is new"); `format` only changes
 // rendering; `limit` cuts both ways against its default of 10. Strictness is
 // justified by the restricting params and costs nothing on the others.
+//   context — `offset` picks the page; drop it and page 1 comes back again
+//     under `success`, so a caller reading a long entity loops on its newest
+//     entries believing it is reading older ones (D32).
 //   get_observation is deliberately NOT here, and the reason is the criterion
 //     rather than an oversight: its one param is what the tool acts ON, not a
 //     restriction on a wider default. Drop `observation_id` and there is
@@ -78,6 +81,7 @@ const SEMANTIC_ALIASES: Record<string, Record<string, string>> = {
 const STRICT_TOOLS = new Map<string, string>([
   ['forget', 'dropping it could change what gets deleted'],
   ['recall', 'dropping it could change what gets returned'],
+  ['context', 'dropping it could change what gets returned'],
 ]);
 
 // Every map above is a plain object literal, so a bare `obj[key]` or `key in

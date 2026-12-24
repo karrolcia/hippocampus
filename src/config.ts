@@ -31,13 +31,16 @@ export function parseAppendOnlyPrefixes(raw: string): string[] {
 }
 
 /**
- * True when the entity's observations are append-only by contract. Three
+ * True when the entity's observations are append-only by contract. Four
  * consumers, one per hazard leg — keep this list current, it is what tells the
  * next editor how much rides on the predicate:
  *   - `remember`  — dedup exemption, so a write cannot evict a dated entry (D10)
  *   - `consolidate` — never propose merging/pruning dated entries (D11)
  *   - `recall`    — never flag a dated entry `stale`, since the hint's remedy
  *                   is `update`, which replaces it (D12)
+ *   - `context`   — a log NEIGHBOUR is listed, never expanded or walked through:
+ *                   everything gets mentioned in a log, so its whole text rode
+ *                   along with every small entity it had ever named (D32)
  *
  * trim() because entity names are stored verbatim (the content sanitizer
  * deliberately keeps \t, \n, \r) and are looked up by exact match — so
@@ -48,6 +51,17 @@ export function isAppendOnlyEntity(entityName: string): boolean {
   const name = entityName.trim().toLowerCase();
   return config.appendOnlyPrefixes.some(prefix => name.startsWith(prefix));
 }
+
+/**
+ * Default size of one `context` response, in characters of the serialized
+ * text. Clients reject a tool result past their own token cap (Claude Code
+ * refused one at 68,255 chars, see CLAUDE.md), and a rejected response is worth
+ * nothing to the caller. The cap is not published and is counted in tokens, so
+ * this is a choice below the known refusal, not a measured limit.
+ */
+export const DEFAULT_CONTEXT_MAX_CHARS = 40_000;
+/** Below this the fixed fields and the message leave no room for an observation. */
+export const MIN_CONTEXT_MAX_CHARS = 4_000;
 
 const configSchema = z.object({
   port: z.coerce.number().default(3000),
@@ -62,7 +76,18 @@ const configSchema = z.object({
   oauthPasswordHash: z.string().optional(),
   transformersCache: z.string().optional(),
   contextMaxObservations: z.coerce.number().min(10).max(10000).default(100),
-  // Comma-separated entity-name prefixes treated as append-only. Governs three
+  // Blank has to mean the default here too, and for a sharper reason than
+  // below: `z.coerce.number()` reads "" as 0, and 0 is the "no limit" value, so
+  // a forwarded-but-unset variable would silently switch the budget off.
+  contextMaxChars: z.preprocess(
+    value => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.coerce
+      .number()
+      .int()
+      .refine(n => n === 0 || n >= MIN_CONTEXT_MAX_CHARS, `must be 0 (no limit) or at least ${MIN_CONTEXT_MAX_CHARS}`)
+      .default(DEFAULT_CONTEXT_MAX_CHARS)
+  ),
+  // Comma-separated entity-name prefixes treated as append-only. Governs four
   // behaviours, not just dedup — see isAppendOnlyEntity above.
   // Unset OR blank -> the defaults above; the literal 'none' -> no exemptions.
   // Blank has to mean defaults, not "off": docker-compose's `${VAR:-}` idiom
@@ -89,6 +114,7 @@ function loadConfig(): Config {
     oauthPasswordHash: process.env.HIPPO_OAUTH_PASSWORD_HASH,
     transformersCache: process.env.TRANSFORMERS_CACHE,
     contextMaxObservations: process.env.HIPPO_CONTEXT_MAX_OBSERVATIONS,
+    contextMaxChars: process.env.HIPPO_CONTEXT_MAX_CHARS,
     appendOnlyPrefixes: process.env.HIPPO_APPEND_ONLY_PREFIXES,
   });
 

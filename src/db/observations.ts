@@ -64,13 +64,24 @@ export function createObservation(
   return db.prepare('SELECT * FROM observations WHERE id = ?').get(id) as Observation;
 }
 
-export function getObservationsByEntity(entityId: string): Observation[] {
+/**
+ * Newest first. `created_at` has one-second resolution, so `rowid` breaks ties:
+ * without it two rows written in the same second have no defined order, and
+ * paging `context` by offset could skip one and repeat the other.
+ */
+export function getObservationsByEntity(entityId: string, limit = -1): Observation[] {
   const db = getDatabase();
   return db.prepare(`
     SELECT * FROM observations
     WHERE entity_id = ?
-    ORDER BY created_at DESC
-  `).all(entityId) as Observation[];
+    ORDER BY created_at DESC, rowid DESC LIMIT ?
+  `).all(entityId, limit) as Observation[];
+}
+
+export function countObservationsByEntity(entityId: string): number {
+  const db = getDatabase();
+  const row = db.prepare('SELECT COUNT(*) as count FROM observations WHERE entity_id = ?').get(entityId) as { count: number };
+  return row.count;
 }
 
 export interface SearchOptions {

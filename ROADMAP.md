@@ -125,6 +125,37 @@
   - **Assumes:** the existing `isError` paths in `src/mcp/server.ts` are the single choke point (verify: the 11 catch sites D17 counted).
   - **Where:** `src/mcp/server.ts`, `src/index.ts` (`/health`).
 
+## Next — a map two readers can use (from the 2026-12-22 retrieval rethink; D32)
+
+*One map, read by the owner and by the model. It earns its place on speed, curation and tokens, or it goes. The bar for all of it: someone else can run it. The first team test is a second instance, in the new year.*
+
+- [ ] **Roll out D32 (budgeted `context`)** [session]: merged, callers updated, deployed, measured.
+  - **Helps:** When I ask my AI about something I know I stored, I want it to find that thing without drowning in logs, so I can pick up the thread instead of explaining it again.
+  - **Learn:** rerun the four lookups of 2026-12-22 (origin, Cherny, brain, telegram). Baseline: 8 reads, about 15k tokens, one answer rejected at 1.79 MB. If tokens do not fall, D32 did not work.
+  - **Load:** D32, `scripts/sync-agents.ts`.
+  - **Locked:** callers first, server second.
+  - **Assumes:** every script that reads a whole entity is known (verify: grep each repo that talks to `/mcp` for `context`).
+  - **Done:** every such script passes `max_chars: 0`; the box runs the merge; the four lookups are rerun and the numbers are in D32.
+- [ ] **Links that say what they mean** [session]: a `relate(from, to, type)` tool and a way to remove one link.
+  - **Helps:** When I look at how my projects connect, I want each line to mean something I agreed to, so I can see what feeds or blocks what instead of what was once mentioned nearby.
+  - **Learn:** the share of links in the curated tier that are typed, and whether `context` on a project returns its typed neighbours first. If nobody types links after a month, the model has to propose them and the owner only confirms.
+  - **Why:** every link today is `relates_to`, written by a name match in `remember`. There is no tool to add a meaning or to remove a wrong link.
+  - **Where:** `src/mcp/tools/`, `src/db/relationships.ts`, `src/mcp/tools/remember.ts` (`detectAndCreateRelationships`), `src/auth/scopes.ts`, `TOOL_PARAMS`.
+  - **Load:** D32, D28 (a new tool needs a scope entry or the server refuses to start).
+  - **Decide first (owner):** the small set of link kinds, and whether a link confirmed on a map is written back here.
+  - **Assumes:** automatic mention links stay, marked as such, because `spread: true` depends on them (verify: tests in `tests/new-features.test.ts`).
+  - **Done:** a typed link can be created, listed by `context` ahead of mention links, and removed; mention links are distinguishable; a `write:` token can add but not remove.
+- [ ] **Browse without a query** [session]: list entities by name prefix or type, with what changed since a date.
+  - **Helps:** When I open a memory I have not looked at for a while, or someone else's, I want to see what is in it and what is new, so I can find my way without knowing what to search for.
+  - **Learn:** how often a session starts from the list and then opens one entity, against starting with `recall`. Same four lookups as above for tokens.
+  - **Why:** `recall` needs a query, `context` needs a name, `export` has no `since` and returns everything. This is the index the model would navigate and the data a drawn map would render.
+  - **Where:** a new read tool beside `src/mcp/tools/export.ts`, `src/db/entities.ts` (`listEntities`), `src/auth/scopes.ts` (`read`).
+  - **Load:** D32, `docs/spec-bridge.md` (the same gap, found from the team side).
+  - **Decide first (owner):** which entity types belong in the curated tier that the map shows.
+  - **Assumes:** name, type, count, last change and one line fit about 1,100 entities into a few pages (verify: measure a page of 100 before settling the fields).
+  - **Done:** one call answers "what is here" and "what changed since <date>" inside the same size budget as `context`, paged, logs left out unless asked for.
+- [ ] **Bound `hippocampus://entity/{name}` the same way** [quick]: the resource still returns every neighbour in full (`src/mcp/resources/context.ts`). Found while building D32.
+
 ## Next — production-memory block (from the 2026-07-16 context-engineering talk; D2)
 
 *The talk's production principles (versioning, concurrency, permissioning, out-of-band curation) map onto primitives Hippo mostly has — these four wire them. Ordered: the first has already cost real data. The ops-side counterpart (the dreaming/curation pass) lives in `~/chief-of-staff/ROADMAP.md` #19, not here.*

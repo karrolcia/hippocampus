@@ -125,9 +125,9 @@ merge_entities(source_entities, target_entity)
   → Structural consolidation. Moves all data, deletes sources.
     Returns version_hash.
 
-context(topic, depth?)
+context(topic, depth?, max_chars?, offset?)
   → Graph traversal. Entity + observations + relationships + related
-    entities via BFS. Includes version_hash.
+    entities via BFS, inside a size budget. Includes version_hash.
 
 consolidate(entity?, threshold?, mode?, age_days?)
   → 4 modes: observations (dedup clusters), entities (name resolution),

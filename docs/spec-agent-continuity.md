@@ -121,7 +121,7 @@ last_status: completed
 last_runtime: claude-code
 run_count: 47
 last_summary: >
-  Briefing delivered. 3 items flagged: Space4Good follow-up overdue,
+  Briefing delivered. 3 items flagged: client follow-up overdue,
   Q1 VAT return in 34 days, no session log from gallant context yesterday.
 next_due: 2026-04-09T09:00:00+03:00
 ```
@@ -161,7 +161,9 @@ Load full context only for actionable tasks:
 context("agent:chief-of-staff-briefing")
 ```
 
-Returns instruction + schedule + checkpoint + relationships.
+Returns instruction + schedule + checkpoint + relationships, within the
+`context` size budget. If `truncated` is true, follow the message before
+running anything: a cut instruction is not the instruction.
 
 ### Step 3: Execute or skip
 

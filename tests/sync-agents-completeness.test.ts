@@ -55,6 +55,9 @@ function fakeClient(
     call: async (name: string, args: Record<string, unknown>) => {
       if (name === 'context') {
         if (!contextFor) throw new Error('unexpected context call');
+        // `context` cuts long answers by default (D32). A cut instruction would be
+        // written to disk as the whole SKILL.md, so `pull` must opt out every time.
+        assert.equal(args.max_chars, 0, 'pull must ask for the uncut entity');
         return contextFor(String(args.topic));
       }
       if (name === 'export') {

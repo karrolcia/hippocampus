@@ -4,6 +4,8 @@
 
 ### Added
 
+- **`context` fits its answer into a size budget (D32).** It returned every related entity in full, so one small entity beside a daily log could produce megabytes, and the client rejected the lot. The response now stays under `max_chars` (default 40,000, `HIPPO_CONTEXT_MAX_CHARS` to change it, 0 for no limit), says what it left out, and pages with `offset` / `next_offset`. Related entities come as names with a short preview. Append-only logs are listed by name and never expanded or followed. **If a script needs a whole entity, pass `max_chars: 0`.** An unrecognized argument to `context` is now an error.
+
 - **Nightly encrypted backups and a monthly restore drill (`infra/`, D27).** Until now there was no backup job anywhere. The snapshot is a `VACUUM INTO` taken inside the running container; the driver's online backup API refuses an encrypted database. Each bundle is GPG-encrypted to a recovery key and a drill key and mirrored to its own Storage Box sub-account. On a separate host, a monthly drill restores the newest bundle into a network-less scratch container and checks that the integrity check, schema version and four row counts equal the manifest taken with the snapshot. A daily check alerts when the newest offsite bundle is more than 28 hours old, which catches a missed night the next morning. `infra/backup/backup-drill.test.sh` shows the drill fails on a truncated bundle, a truncated database (with the original checksums and with fresh ones), a manifest count off by one, and a wrong passphrase.
 
 ### Security
