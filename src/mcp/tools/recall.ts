@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { searchObservations, touchRecalledObservations, type ObservationWithEntity } from '../../db/observations.js';
+import { findLiteralMatches, findNamedEntities, getObservationWithEntity, readForQuery, searchObservations, touchRecalledObservations, type LiteralMatch, type QueryReading, type ObservationWithEntity } from '../../db/observations.js';
 import { findEntityByName, getEntityVersion } from '../../db/entities.js';
 import { getRelatedEntities } from '../../db/relationships.js';
 import { generateEmbedding, semanticSearchWithVector, getEmbeddingsByEntity, semanticSearch, RECALL_BOOST_ALPHA, type SemanticSearchResult } from '../../embeddings/embedder.js';
@@ -42,6 +42,8 @@ export const SIMILARITY_THRESHOLD = 0.15;
  * damped value) it is also their entry bar.
  */
 export const SPREAD_DECAY = 0.5;
+/** Most of `limit` that what the query names may take from other rows (one, at small limits). */
+export const LITERAL_SHARE = 0.3;
 
 interface MemoryResult {
   observation_id: string;
@@ -221,13 +223,14 @@ export async function recall(input: RecallInput): Promise<RecallResult | RecallC
     }
   }
 
+  const reading = readForQuery(input.query);
   const keywordResults = searchObservations({
     query: input.query,
     limit: input.limit,
     type: input.type,
     since,
     kind: input.kind,
-  });
+  }, reading);
 
   // Merge and deduplicate by observation ID
   const seen = new Set<string>();
@@ -397,12 +400,14 @@ export async function recall(input: RecallInput): Promise<RecallResult | RecallC
     memories.sort((a, b) => b.rank - a.rank);
   }
 
+  const selected = keepLiteralMatches(memories, { ...input, since }, reading);
+
   // Reconsolidation hints: flag observations that may need updating
   const STALE_AGE_DAYS = 30;
   const now = Date.now();
   const entityUpdateCache = new Map<string, string>(); // entity name → updated_at
 
-  for (const m of memories) {
+  for (const m of selected) {
     // Append-only entities are never stale (D12). The flag means "this may need
     // updating", and `update` is create-new + delete-old — so on a log entity it
     // invites destroying a dated record. Worse, it fires on ALL of them: the
@@ -431,7 +436,7 @@ export async function recall(input: RecallInput): Promise<RecallResult | RecallC
 
   // Inject version_hash per entity (cached)
   const versionCache = new Map<string, string | null>();
-  for (const m of memories) {
+  for (const m of selected) {
     if (!versionCache.has(m.entity)) {
       const version = getEntityVersion(m.entity);
       versionCache.set(m.entity, version?.version_hash ?? null);
@@ -443,9 +448,7 @@ export async function recall(input: RecallInput): Promise<RecallResult | RecallC
   // handed the wire shape and none of them can leak it. A single exit for the
   // same reason the search used to have one — and it is the only one left,
   // since D22 made the search return its composite instead of stripping it.
-  const limited: MemoryResult[] = memories
-    .slice(0, input.limit)
-    .map(({ rank, ...rest }) => rest);
+  const limited: MemoryResult[] = selected.map(({ rank, ...rest }) => rest);
 
   // Track access for recall-frequency analysis
   if (limited.length > 0) {
@@ -489,6 +492,102 @@ export async function recall(input: RecallInput): Promise<RecallResult | RecallC
     memories: limited,
     ...degradation,
   };
+}
+
+/**
+ * Cuts the ordered rows to `limit` without losing what the query names.
+ *
+ * Semantic search nearly always finds `limit` rows above its floor, so keyword
+ * rows, which sort after it, were cut on every busy store: `recall("Boris
+ * Cherny")` at limit 50 left out the entity named after Cherny (D33).
+ *
+ * Two ways to be named. A distinctive word of the query is in an entity's name:
+ * then any row of that entity answers. Or a row contains the whole query, and
+ * that is rare: then only such a row does. An entity whose name and text have
+ * every word comes first, then rows with the whole query, then entities that
+ * share only part of it: another Anna does not outrank the note on Anna Virtanen.
+ *
+ * A row that answers the name often sits last among the scored ones, exactly
+ * where room would be made, so places come in this order: rows that do not
+ * answer it, lowest first; second rows of an entity that does; and last, an
+ * entity the query names less well than the one coming in.
+ * The first row is never given up. Places still empty are used before any of
+ * this, since a phrase can name an entity that no search leg found.
+ */
+function keepLiteralMatches(ordered: ScoredMemory[], input: RecallInput, reading: QueryReading): ScoredMemory[] {
+  const answer = ordered.slice(0, input.limit);
+
+  // Ranked without the type filter, the one that spreading ignores: its rows
+  // must be weighed too rather than taken for unrelated.
+  const named = findNamedEntities(input, reading);
+  const names = new Set(named.map(match => match.entity_name));
+  const matches: LiteralMatch[] = [
+    ...named.filter(match => match.complete),
+    ...findLiteralMatches({ ...input, type: undefined }, reading).filter(match => !names.has(match.entity_name)),
+    ...named.filter(match => !match.complete),
+  ];
+  // Folds A-Z only, as SQLite does: both must agree on what contains the query.
+  const fold = (text: string) => text.replace(/[A-Z]+/g, letters => letters.toLowerCase());
+  const needle = fold(input.query.trim());
+  const carries = (row: ScoredMemory) =>
+    names.has(row.entity) || fold(row.entity).includes(needle) || fold(row.content).includes(needle);
+
+  const carriers = answer.filter(carries);
+  const present = new Set(carriers.map(row => row.entity));
+  const empty = input.limit - answer.length;
+  const missing = matches
+    .filter(match => !input.type || match.entity_type === input.type)
+    // By id as well: text SQLite had to repair can match there and not here.
+    .filter(match => !present.has(match.entity_name) && !answer.some(row => row.observation_id === match.id))
+    .slice(0, empty + Math.max(1, Math.floor(input.limit * LITERAL_SHARE)));
+  if (missing.length === 0) return answer;
+
+  const placeOf = new Map(matches.map((match, place) => [match.entity_name, place]));
+  const best = new Map<string, ScoredMemory>();
+  for (const row of carriers) {
+    const place = placeOf.get(row.entity);
+    if (place === undefined) continue; // carries it only where it is too common to count
+    // The row that earned the place, if it is here: with a word common in names,
+    // every row of the entity carries it, and only that one says anything about it.
+    if (!best.has(row.entity) || row.observation_id === matches[place].id) best.set(row.entity, row);
+  }
+
+  const fromTheEnd = answer.slice(1).reverse();
+  const free = [
+    ...fromTheEnd.filter(row => !carries(row)),
+    ...fromTheEnd.filter(row => carries(row) && best.get(row.entity) !== row),
+  ];
+  const weakestFirst = [...best.values()].filter(row => row !== answer[0]).sort((x, y) => placeOf.get(y.entity)! - placeOf.get(x.entity)!);
+
+  const chosen = new Set(answer);
+  const added: ScoredMemory[] = [];
+  for (const match of missing) {
+    const full = chosen.size >= input.limit;
+    let out = full ? free.shift() : undefined;
+    if (full && !out && weakestFirst.length > 0 && placeOf.get(weakestFirst[0].entity)! > placeOf.get(match.entity_name)!) {
+      out = weakestFirst.shift();
+    }
+    if (full && !out) break; // matches come best first, so no later one does better
+
+    // Spreading can push a scored row past the cut. It comes back as itself,
+    // with its similarity; only a row no leg found is read from the store.
+    let row = ordered.find(r => r.observation_id === match.id);
+    if (!row) {
+      const obs = getObservationWithEntity(match.id);
+      if (!obs) continue;
+      row = { ...formatObservation(obs), rank: 0 };
+    }
+    if (out) chosen.delete(out);
+    chosen.add(row);
+    added.push(row);
+  }
+
+  const unscored = (row: ScoredMemory) => row.similarity === undefined;
+  return [
+    ...ordered.filter(row => !unscored(row) && chosen.has(row)),
+    ...added.filter(unscored),
+    ...answer.filter(row => unscored(row) && chosen.has(row)),
+  ];
 }
 
 function prependNotice(text: string, notice: string, degradedReason: string | undefined): string {

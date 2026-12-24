@@ -408,6 +408,8 @@ The AI calls these tools naturally. You don't manage memory manually — you jus
 
 `context` keeps the whole response under `max_chars` (default 40,000). The entity you asked for comes first, newest observations first; related entities follow with their names and a short preview of the newest observation each. Call `context` on a name to read one. `truncated` is on every response. When older observations were left out, pass `next_offset` as `offset` to read on. A related entity marked `collapsed: "append_only"` is a log: it is listed, never expanded. Scripts that need a whole entity pass `max_chars: 0`.
 
+`recall` keeps a place for what your query names, even when semantic search fills the limit. If a word in it is distinctive in your store and part of an entity's name, that entity comes along: "where we started, Cherny framework" finds `notes:cherny-adoption-steps`. A name that appears only inside a memory's text is found when it is the whole query. Places are limited (about a third of `limit`), so the closest matches come first.
+
 ### Spreading activation
 
 When you `recall` with `spread: true`, Hippocampus doesn't just return direct matches — it follows relationships one hop out from matched entities and scores their observations against your query. Related observations get a dampened score (0.5x decay), so they surface when relevant but don't drown out direct hits. Useful for questions that span multiple related topics.
