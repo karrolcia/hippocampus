@@ -254,7 +254,7 @@ function partsOf(text: string): string[] {
 const isNumber = (part: string) => /^\p{N}+$/u.test(part);
 
 /** The parts that can name something: three characters or more, and not a number. */
-function wordsOf(text: string): string[] {
+export function wordsOf(text: string): string[] {
   return partsOf(text).filter(part => part.length >= 3 && !isNumber(part));
 }
 

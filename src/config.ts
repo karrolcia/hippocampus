@@ -63,6 +63,9 @@ export const DEFAULT_CONTEXT_MAX_CHARS = 40_000;
 /** Below this the fixed fields and the message leave no room for an observation. */
 export const MIN_CONTEXT_MAX_CHARS = 4_000;
 
+/** How long lookups are kept (D36). Long enough to compare one month with the one before. */
+export const DEFAULT_LOOKUP_DAYS = 90;
+
 const configSchema = z.object({
   port: z.coerce.number().default(3000),
   host: z.string().default('0.0.0.0'),
@@ -86,6 +89,11 @@ const configSchema = z.object({
       .int()
       .refine(n => n === 0 || n >= MIN_CONTEXT_MAX_CHARS, `must be 0 (no limit) or at least ${MIN_CONTEXT_MAX_CHARS}`)
       .default(DEFAULT_CONTEXT_MAX_CHARS)
+  ),
+  // Blank means the default, as above: "" would become 0, and 0 deletes what is there.
+  lookupDays: z.preprocess(
+    value => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.coerce.number().int().min(0).max(3650).default(DEFAULT_LOOKUP_DAYS)
   ),
   // Comma-separated entity-name prefixes treated as append-only. Governs four
   // behaviours, not just dedup — see isAppendOnlyEntity above.
@@ -115,6 +123,7 @@ function loadConfig(): Config {
     transformersCache: process.env.TRANSFORMERS_CACHE,
     contextMaxObservations: process.env.HIPPO_CONTEXT_MAX_OBSERVATIONS,
     contextMaxChars: process.env.HIPPO_CONTEXT_MAX_CHARS,
+    lookupDays: process.env.HIPPO_LOOKUP_DAYS,
     appendOnlyPrefixes: process.env.HIPPO_APPEND_ONLY_PREFIXES,
   });
 

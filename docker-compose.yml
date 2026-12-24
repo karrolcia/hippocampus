@@ -18,6 +18,7 @@ services:
       - HIPPO_AGENT_TOKEN=${HIPPO_AGENT_TOKEN:-}
       - HIPPO_APPEND_ONLY_PREFIXES=${HIPPO_APPEND_ONLY_PREFIXES:-}
       - HIPPO_CONTEXT_MAX_CHARS=${HIPPO_CONTEXT_MAX_CHARS:-}
+      - HIPPO_LOOKUP_DAYS=${HIPPO_LOOKUP_DAYS:-}
     volumes:
       - hippo-data:/data
     cap_drop:

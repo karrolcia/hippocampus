@@ -1,5 +1,6 @@
 import { randomUUID, createHash } from 'crypto';
 import { getDatabase } from './index.js';
+import { clearQueriesNaming, foldName } from './lookups.js';
 
 export interface Entity {
   id: string;
@@ -115,13 +116,20 @@ export function getEntityVersion(entityName: string): EntityVersion | null {
 
 export function deleteEntity(id: string): boolean {
   const db = getDatabase();
+  const name = db.prepare('SELECT name FROM entities WHERE id = ?').pluck().get(id) as string | undefined;
+  if (name !== undefined) clearQueriesNaming(name);
   const result = db.prepare('DELETE FROM entities WHERE id = ?').run(id);
   return result.changes > 0;
 }
 
+/**
+ * Entities with `query` in their name: the same name in another case first, then
+ * most recently updated. In JavaScript, because SQLite folds A-Z only.
+ */
 export function searchEntities(query: string): Entity[] {
-  const db = getDatabase();
-  return db.prepare(`
-    SELECT * FROM entities WHERE name LIKE ? ORDER BY updated_at DESC LIMIT 10
-  `).all(`%${query}%`) as Entity[];
+  const wanted = foldName(query);
+  const holding = (getDatabase().prepare('SELECT * FROM entities ORDER BY updated_at DESC').all() as Entity[])
+    .filter(entity => foldName(entity.name).includes(wanted));
+  const isSame = (entity: Entity) => Number(foldName(entity.name) === wanted);
+  return holding.sort((a, b) => isSame(b) - isSame(a)).slice(0, 10);
 }

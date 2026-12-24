@@ -91,13 +91,9 @@ describe('a sub-threshold boosted row does not turn a real match into "No entity
     );
   });
 
-  test('context finds the admissible match instead of reporting absence', async () => {
+  test('context suggests the admissible match, and not the decoy', async () => {
     const result = await context({ topic: TOPIC });
-    assert.equal(result.success, true, `context reported absence: ${result.message}`);
-    assert.equal(
-      result.entity?.name,
-      'ctx:admissible',
-      'context resolved to something other than the only row above its threshold'
-    );
+    assert.equal(result.entity, undefined, 'a guess was opened (D36)');
+    assert.deepEqual(result.closest, ['ctx:admissible']);
   });
 });

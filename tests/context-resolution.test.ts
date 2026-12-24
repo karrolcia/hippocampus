@@ -17,7 +17,11 @@ const { semanticSearch, generateEmbedding } = await import('../src/embeddings/em
 const { cosineSimilarity } = await import('../src/embeddings/similarity.js');
 
 /**
- * `context` resolves a topic to an entity through exact -> LIKE -> semantic.
+ * Since D36 `context` opens nothing for a topic that is in no name: it lists the
+ * closest names. The order of that list is what this file pins now; the text
+ * below is the history of the leg that used to open its first entry.
+ *
+ * `context` resolved a topic to an entity through exact -> LIKE -> semantic.
  * The semantic leg used to read `semanticResults[0]` — index 0 of a list ordered
  * by `similarity * recallBoost * importance` — and then gate that row on its RAW
  * cosine. Sorting by one quantity and gating on another applies the gate to
@@ -90,13 +94,11 @@ describe('context() resolves on raw similarity, not on the ranking score', () =>
     );
   });
 
-  test('a boosted, less-similar entity does not hijack resolution', async () => {
+  test('nothing is opened, and the best raw match is suggested before the boosted one', async () => {
     const result = await context({ topic: TOPIC });
-    assert.equal(result.success, true, result.message);
-    assert.equal(
-      result.entity?.name,
-      'ctx:strong-match',
-      'context resolved to the boosted entity instead of the best match'
-    );
+    assert.equal(result.success, false);
+    assert.equal(result.matched, 'none');
+    assert.equal(result.entity, undefined, 'a guess was opened');
+    assert.deepEqual(result.closest, ['ctx:strong-match', 'ctx:boosted-weaker']);
   });
 });

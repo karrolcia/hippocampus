@@ -392,12 +392,12 @@ You're responsible for uptime and physical security. See [SECURITY.md](SECURITY.
 | `remember` | Store a fact, preference, or piece of context. Optional `kind` classification (fact, decision, question, preference, or custom) and `importance` weighting. Reports overlapping observations so the AI can consolidate incrementally. Returns `version_hash` for cache invalidation. |
 | `recall` | Search memories by semantic similarity + keyword match. Filter by `type`, `kind`, `since`. Use `spread: true` to follow relationships and discover connected memories. Includes `version_hash` per entity in all formats. |
 | `get_observation` | Read ONE observation by its `observation_id` — the only id-taking tool that does not destroy anything. Use it to see what an id addresses before `merge` or `forget`. Bounded to the single row named; leaves `recall_count` untouched, unlike `recall`. |
-| `context` | Get a topic with what surrounds it — observations, relationships, related entities — inside a size budget (`max_chars`). Says what it left out and pages with `offset`. Includes `version_hash`. |
+| `context` | Open an entity by its name, with what surrounds it — observations, relationships, related entities — inside a size budget (`max_chars`). Says what it left out and pages with `offset`. A name that does not exist opens nothing and returns the closest names. Includes `version_hash`. |
 | `update` | Replace an existing observation with new content. Returns `version_hash`. |
 | `forget` | Permanently delete a memory or entity (secure deletion) |
 | `merge` | Merge multiple observations into one (atomic consolidation). Returns `version_hash`. |
 | `merge_entities` | Merge multiple entities into one — moves all data, deletes sources. Returns `version_hash`. |
-| `consolidate` | Find clusters of similar/duplicate memories, detect near-duplicate entities, surface contradictions, or run sleep mode for batch lifecycle analysis (compress/prune/refresh) |
+| `consolidate` | Find clusters of similar/duplicate memories, detect near-duplicate entities, surface contradictions, run sleep mode for batch lifecycle analysis (compress/prune/refresh), or report lookups that failed (`mode: "misses"`) |
 | `export` | Export as CLAUDE.md context file, readable markdown, JSON, wire format, or Obsidian vault |
 | `check_version` | "Did anything change?" — pass an entity name + cached hash, get back yes/no. No embedding computation, pure metadata. |
 | `onboard` | Bootstrap memory from a new AI session. Returns structured extraction instructions the AI follows to capture user context. |
@@ -441,6 +441,12 @@ Dedup on write is destructive: a >= 0.85 match whose stored content is shorter i
 
 Any write that did delete something says so in a top-level `replaced: true`, with the evicted text in `replaced_observation` and its id in `replaced_observation_id` — so a caller can detect (and undo) data loss without parsing the human-readable `message`.
 
+### Noticing what was not found
+
+Every `recall`, and every `context` call for a first page, leaves a row: the query, how it ended, which entities came back and how large the answer was. `consolidate` with `mode: "misses"` reads those rows and reports the share of lookups without a sign of a miss, and each miss with the entity that was opened next. `support` says why that is probably the one that was meant; without it, it only came next. Certain misses (no such name, nothing found, an error, a search without its semantic half) are kept apart from possible ones (searched again, opened something the search had not returned) and from unclear ones, such as an empty answer to a filtered search, which are left out of the share. `rephrasings` lists a search together with the later one, in other words, that did find what was then opened; whether that was the same question is for the AI that reads it. Nothing changes by itself.
+
+The rows hold your own queries, so they stay in the encrypted database, never reach the log or an export, expire after `HIPPO_LOOKUP_DAYS`, and lose the query when something they returned or name is forgotten. A merge moves them to the target.
+
 ### Sleep mode
 
 `consolidate` with `mode: "sleep"` runs batch lifecycle analysis — the overnight defrag for your knowledge graph. Uses SVD leverage scores combined with temporal signals to classify old observations into three categories:
@@ -483,6 +489,7 @@ For systematic first-session extraction, the `onboard` tool returns a structured
 | `HIPPO_OAUTH_PASSWORD_HASH` | No | — | SHA-256 hash of OAuth password |
 | `RATE_LIMIT_RECALL` | No | `60` | `/mcp` requests per minute per client address (all tools). Not forwarded by `docker-compose.yml`, so under compose the default applies |
 | `HIPPO_CONTEXT_MAX_CHARS` | No | `40000` | Size budget for one `context` response, in characters. `0` = no limit, otherwise at least 4000 |
+| `HIPPO_LOOKUP_DAYS` | No | `90` | How many days to keep what was looked up and how it ended, encrypted with the rest. `0` = record nothing; what is there is deleted at the next lookup |
 | `HIPPO_CONTEXT_MAX_OBSERVATIONS` | No | `100` | Max observations in `hippocampus://context` resource |
 | `TRANSFORMERS_CACHE` | No | System default | Embedding model cache directory |
 

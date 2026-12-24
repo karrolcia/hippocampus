@@ -1,5 +1,6 @@
-import { findEntityByName, findEntityById, searchEntities, getEntityVersion } from '../../db/entities.js';
-import { countObservationsByEntity, getObservationsByEntity, type Observation } from '../../db/observations.js';
+import { findEntityByName, searchEntities, getEntityVersion } from '../../db/entities.js';
+import { countObservationsByEntity, findNamedEntities, getObservationsByEntity, type Observation } from '../../db/observations.js';
+import { foldName } from '../../db/lookups.js';
 import { getRelationshipsByEntity, getRelatedEntities } from '../../db/relationships.js';
 import { semanticSearch } from '../../embeddings/embedder.js';
 import { config, isAppendOnlyEntity } from '../../config.js';
@@ -44,8 +45,14 @@ interface RelationshipInfo {
   type: string;
 }
 
+/** How `topic` led to the entity. `name_contains` may be another entity than the one meant. */
+type Matched = 'exact' | 'name_contains' | 'none';
+
 export interface ContextResult {
   success: boolean;
+  matched: Matched;
+  /** Other names to try: nearest when nothing was opened, also containing `topic` when one of several was. */
+  closest: string[];
   entity?: EntityContext;
   relationships: RelationshipInfo[];
   related_entities: RelatedEntityContext[];
@@ -59,6 +66,11 @@ export interface ContextResult {
   message: string;
 }
 
+const MAX_CLOSEST = 5;
+/** Kept free for the first observation, however short its cut has to be. */
+const MIN_ANSWER_CHARS = 1_500;
+/** Raw cosine under which a text is not worth suggesting. */
+const SUGGEST_THRESHOLD = 0.2;
 const PREVIEW_CHARS = 200;
 /** More rows than this are not read to see whether they would fit in a preview. */
 const SMALL_NEIGHBOUR_ROWS = 5;
@@ -80,62 +92,51 @@ function itemSize(item: unknown, indent: number): number {
 const OBSERVATION_INDENT = 6; // result > entity > observations > item
 const LIST_INDENT = 4; // result > relationships | related_entities > item
 
+/**
+ * Names to suggest for a topic that is in no name: those sharing a distinctive
+ * word with it, then those whose text is closest in meaning.
+ *
+ * By raw similarity, not by the ranking score (D21): the score also weighs how
+ * often a memory is recalled, which says nothing about what the caller meant.
+ * A failing search is deliberately not caught (D16). "No such name" would still
+ * be true, but an empty list would read as "nothing comes near".
+ */
+async function closestNames(topic: string): Promise<string[]> {
+  const byMeaning = await semanticSearch(topic, { limit: 50, orderBy: 'similarity', minSimilarity: SUGGEST_THRESHOLD });
+  const names = [...findNamedEntities({ query: topic }), ...byMeaning].map(row => row.entity_name);
+  return [...new Set(names)].slice(0, MAX_CLOSEST);
+}
+
 export async function context(input: ContextInput): Promise<ContextResult> {
   const depth = Math.min(Math.max(input.depth ?? 1, 0), 3);
   const offset = Math.max(input.offset ?? 0, 0);
   const maxChars = input.maxChars ?? config.contextMaxChars;
 
-  // Find entity: exact → LIKE → semantic fallback
+  // An entity is opened by its name, or by a part of its name, and by nothing
+  // else (D36). Closest in meaning used to be opened too, from a cosine of 0.2
+  // up and with the same "Found" as an exact name, so a name that does not exist
+  // was answered with the whole of some other entity.
   let entity = findEntityByName(input.topic);
+  let matched: Matched = 'exact';
+  let closest: string[] = [];
 
   if (!entity) {
-    const likeResults = searchEntities(input.topic);
-    if (likeResults.length > 0) {
-      entity = likeResults[0];
+    const [first, ...others] = searchEntities(input.topic);
+    if (first) {
+      entity = first;
+      if (foldName(first.name) !== foldName(input.topic)) {
+        matched = 'name_contains';
+        closest = others.slice(0, MAX_CLOSEST).map(other => other.name);
+      }
     }
   }
 
   if (!entity) {
-    // Semantic fallback: search for memories about this topic
-    // Require minimum similarity to avoid false matches on unrelated queries
-    //
-    // Deliberately uncaught (D16). This is the LAST leg of exact -> LIKE ->
-    // semantic, so unlike `recall` there is never a partial answer to return
-    // when it fails: the only other outcome is the `success: false, "No entity
-    // found for topic X"` below, which is a false claim if the leg that would
-    // have found it never ran. `recall` can honestly degrade because it still
-    // has keyword hits; here the degraded answer IS the misleading one.
-    //
-    // Ordered by RAW similarity, not by the relevance ranking. The default
-    // ordering is `similarity * recallBoost * importance`, which answers "how
-    // relevant is this" — the wrong question for "which entity did the caller
-    // mean" — while the threshold below is expressed in raw-cosine terms.
-    // Reading a score-ordered list gates ONE row's cosine against a position a
-    // DIFFERENT row earned through weighting: a boosted or frequently-recalled
-    // row takes the top with a cosine under the bar while a genuine match sits
-    // below it, and this returns `No entity found` — the exact false negative
-    // the comment above exists to prevent, arrived at from the other side.
-    // Reachable before D21 by demotion (importance < 1 pushing the real match
-    // down); D21's ceiling of 2.0 added the promotion direction, which is the
-    // commoner shape now that `onboard` successfully writes identity facts at
-    // 1.5-2.0.
-    //
-    // `orderBy` rather than re-picking the maximum from the returned array: the
-    // slice happens inside the search and is final, so re-picking still chooses
-    // from a window that weighting selected. With enough boosted rows the real
-    // match is dropped before this code sees it — which is what the first
-    // version of this fix did, and it looked correct.
-    const SEMANTIC_THRESHOLD = 0.2;
-    const semanticResults = await semanticSearch(input.topic, { limit: 5, orderBy: 'similarity' });
-    const bestMatch = semanticResults[0];
-    if (bestMatch && bestMatch.similarity >= SEMANTIC_THRESHOLD) {
-      entity = findEntityById(bestMatch.entity_id) ?? undefined;
-    }
-  }
-
-  if (!entity) {
+    closest = await closestNames(input.topic);
     return {
       success: false,
+      matched: 'none',
+      closest,
       relationships: [],
       related_entities: [],
       truncated: false,
@@ -144,13 +145,19 @@ export async function context(input: ContextInput): Promise<ContextResult> {
       omitted_observations: 0,
       relationships_omitted: 0,
       related_entities_omitted: 0,
-      message: `No entity found for topic "${input.topic}".`,
+      message:
+        `No entity found for topic "${input.topic}": it is not in any name. ` +
+        (closest.length > 0
+          ? 'Nothing was opened. closest lists the nearest names; call context on one of them, or use recall to search the text.'
+          : 'Use recall to search the text.'),
     };
   }
 
   const all = getObservationsByEntity(entity.id);
   const result: ContextResult = {
     success: true,
+    matched,
+    closest,
     entity: {
       name: entity.name,
       type: entity.type,
@@ -197,7 +204,11 @@ export async function context(input: ContextInput): Promise<ContextResult> {
   const listed = firstPage ? relationships : [];
   const neighbours = firstPage ? related : [];
 
-  let room = maxChars === 0 ? Infinity : maxChars - fixedSize(result, all.length, relationships.length, related.length);
+  // On the smallest budgets the names of others would take the place of the answer.
+  while (maxChars !== 0 && result.closest.length > 0 &&
+    maxChars - fixedSize(input.topic, result, all.length, relationships.length, related.length) < MIN_ANSWER_CHARS) result.closest.pop();
+
+  let room = maxChars === 0 ? Infinity : maxChars - fixedSize(input.topic, result, all.length, relationships.length, related.length);
 
   // 1. The asked entity, newest first, contiguous from `offset`. Part of the
   //    room is held back, but only as much as the surroundings can use.
@@ -279,7 +290,7 @@ export async function context(input: ContextInput): Promise<ContextResult> {
     result.omitted_observations > 0 ||
     result.relationships_omitted > 0 ||
     result.related_entities_omitted > 0;
-  result.message = buildMessage(result, relationships.length, related.length, cut && { chars: cut.full_chars!, wholeAt: wholeAt! });
+  result.message = buildMessage(input.topic, result, relationships.length, related.length, cut && { chars: cut.full_chars!, wholeAt: wholeAt! });
   return result;
 }
 
@@ -287,7 +298,7 @@ export async function context(input: ContextInput): Promise<ContextResult> {
  * Everything that is not an array item, measured with the longest message this
  * result could produce, so the message can be written last without overrunning.
  */
-function fixedSize(empty: ContextResult, observations: number, relationships: number, related: number): number {
+function fixedSize(topic: string, empty: ContextResult, observations: number, relationships: number, related: number): number {
   const widest = 9_999_999_999;
   const worst: ContextResult = {
     ...empty,
@@ -297,12 +308,13 @@ function fixedSize(empty: ContextResult, observations: number, relationships: nu
     related_entities_omitted: widest,
     related_entities: [],
   };
-  worst.message = buildMessage(worst, relationships, related, { chars: widest, wholeAt: widest }, { logs: widest, previews: widest, namesOnly: widest });
+  worst.message = buildMessage(topic, worst, relationships, related, { chars: widest, wholeAt: widest }, { logs: widest, previews: widest, namesOnly: widest });
   // Three arrays gain a closing line of their own once they hold anything.
   return serializeContext(worst).length + 3 * (OBSERVATION_INDENT + 1);
 }
 
 function buildMessage(
+  topic: string,
   result: ContextResult,
   relationships: number,
   related: number,
@@ -315,6 +327,7 @@ function buildMessage(
 ): string {
   const { name, observation_count } = result.entity!;
   const parts = [
+    (result.matched === 'exact' ? '' : `No entity is named "${topic}"; this is one whose name contains it${result.closest.length > 0 ? ', and closest lists others' : ''}. `) +
     `Found "${name}" with ${observation_count} observations, ${relationships} relationships, and ${related} related entities.`,
   ];
   if (cut !== undefined) {

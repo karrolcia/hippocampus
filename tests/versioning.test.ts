@@ -40,10 +40,10 @@ after(() => {
 // ---------------------------------------------------------------------------
 
 describe('Schema V7 migration', () => {
-  test('schema version is 7', () => {
+  test('schema version is 8', () => {
     const db = getDatabase();
     const version = getSchemaVersion(db);
-    assert.equal(version, 7);
+    assert.equal(version, 8);
   });
 
   test('entities table has version_hash and version_at columns', () => {
