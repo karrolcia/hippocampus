@@ -133,7 +133,9 @@ export function createMcpServer(scope: Scope): McpServer {
       'computes one — never above 1.0, and comparable between any two rows of one response. It is NOT the ranking ' +
       'score: results are ordered by relevance, which also weights how often a memory has been recalled and its ' +
       'importance, so a row further down can carry a higher similarity. Memories matched only by keyword have no ' +
-      'similarity field at all, because no vector was compared.',
+      'similarity field at all, because no vector was compared. An entity whose name holds a ' +
+      'distinctive word of the query usually comes along, however the query is phrased. To look up a name, or find one ' +
+      'that is only in the text of a memory, use the name alone as the query.',
     {
       query: z
         .string()

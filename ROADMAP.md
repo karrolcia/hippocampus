@@ -136,6 +136,20 @@
   - **Locked:** callers first, server second.
   - **Assumes:** every script that reads a whole entity is known (verify: grep each repo that talks to `/mcp` for `context`).
   - **Done:** every such script passes `max_chars: 0`; the box runs the merge; the four lookups are rerun and the numbers are in D32.
+- [ ] **Try D33 (names in `recall`) on real data, then keep it or drop it** [session]: old and new side by side on a copy of the store.
+  - **Helps:** When I ask about something by name in my own words, I want it to be found, so I do not have to know how to phrase the search.
+  - **Learn:** the Cherny entity is found for all three phrasings, and of about 20 changed answers most are better. If not, the word rule goes.
+  - **Load:** D33, `tests/recall-named-entity.test.ts`.
+  - **Assumes:** the owner agrees to a temporary encrypted copy on the same host.
+  - **Done:** the numbers are in D33, and the branch is merged or closed.
+- [ ] **Leftovers of the name rule in `recall`** [quick]: after the real-data test, and only if it shows one of them matters. Dates that repeat or swap the same numbers (rank a name that holds the whole query as consecutive parts first); the row an entity comes with, when a row repeating its name beats the one that answers the question; long queries on a non-Latin store (one pass over the texts for all words); capital `İ`.
+- [ ] **Make `recall` faster than it was** [session]: keep the vectors in memory instead of decrypting and parsing them on every search.
+  - **Helps:** When my AI looks things up several times in a row, I want that to take no noticeable time, so it looks instead of guessing.
+  - **Learn:** median time of a search on the server. Today about 390 ms, most of it reading 6,000 vectors; 530 ms with D33.
+  - **Where:** `semanticSearchWithVector` in `src/embeddings/embedder.ts`.
+  - **Assumes:** every write goes through this process (verify: the backup and drill only read), so a cache can be dropped on write.
+  - **Decide first:** plain vectors held in memory between searches; today they are there only during one.
+  - **Done:** same answers on random comparisons, median under 200 ms on the server.
 - [ ] **Links that say what they mean** [session]: a `relate(from, to, type)` tool and a way to remove one link.
   - **Helps:** When I look at how my projects connect, I want each line to mean something I agreed to, so I can see what feeds or blocks what instead of what was once mentioned nearby.
   - **Learn:** the share of links in the curated tier that are typed, and whether `context` on a project returns its typed neighbours first. If nobody types links after a month, the model has to propose them and the owner only confirms.
