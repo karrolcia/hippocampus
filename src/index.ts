@@ -229,11 +229,17 @@ if (isMain) {
     }`
   );
 
+  // serve() replaces the built-in Request and Response. Hono needs the replaced
+  // Request to rebuild a chunked body (`bodyLimit`). transformers.js needs the
+  // built-in Response: it stores the model only if `response instanceof Response`,
+  // so without this a first install never loads it (D34).
+  const BuiltInResponse = globalThis.Response;
   serve({
     fetch: app.fetch,
     port: config.port,
     hostname: config.host,
   });
+  Object.defineProperty(globalThis, 'Response', { value: BuiltInResponse });
 
   // Backfill embeddings for any observations from v1 that lack them
   backfillEmbeddings().catch((err) => {

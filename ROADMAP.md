@@ -129,14 +129,14 @@
 
 *One map, read by the owner and by the model. It earns its place on speed, curation and tokens, or it goes. The bar for all of it: someone else can run it. The first team test is a second instance, in the new year.*
 
-- [ ] **Roll out D32 (budgeted `context`)** [session]: merged, callers updated, deployed, measured.
+- [x] **Roll out D32 (budgeted `context`)** [session]: merged, callers updated, deployed, measured.
   - **Helps:** When I ask my AI about something I know I stored, I want it to find that thing without drowning in logs, so I can pick up the thread instead of explaining it again.
   - **Learn:** rerun the four lookups of 2026-12-22 (origin, Cherny, brain, telegram). Baseline: 8 reads, about 15k tokens, one answer rejected at 1.79 MB. If tokens do not fall, D32 did not work.
   - **Load:** D32, `scripts/sync-agents.ts`.
   - **Locked:** callers first, server second.
   - **Assumes:** every script that reads a whole entity is known (verify: grep each repo that talks to `/mcp` for `context`).
   - **Done:** every such script passes `max_chars: 0`; the box runs the merge; the four lookups are rerun and the numbers are in D32.
-- [ ] **Try D33 (names in `recall`) on real data, then keep it or drop it** [session]: old and new side by side on a copy of the store.
+- [x] **Try D33 (names in `recall`) on real data, then keep it or drop it** [session]: old and new side by side on a copy of the store.
   - **Helps:** When I ask about something by name in my own words, I want it to be found, so I do not have to know how to phrase the search.
   - **Learn:** the Cherny entity is found for all three phrasings, and of about 20 changed answers most are better. If not, the word rule goes.
   - **Load:** D33, `tests/recall-named-entity.test.ts`.
