@@ -701,7 +701,9 @@ export async function cmdPull(
       const ctx = await client.call<{
         success: boolean;
         entity: { name: string; observations: Array<{ content: string; kind?: string | null }> };
-      }>("context", { topic: entity, depth: 0 });
+        // No size budget: `context` cuts long answers by default (D32), and a cut
+        // instruction written to disk would become the agent's SKILL.md.
+      }>("context", { topic: entity, depth: 0, max_chars: 0 });
 
       // `context` resolves `topic` FUZZILY: production answers a request for
       // `agent:signal-sca` with `agent:signal-scan` and `success: true`

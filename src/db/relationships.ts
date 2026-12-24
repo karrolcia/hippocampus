@@ -44,9 +44,15 @@ export function getRelationshipsByEntity(entityId: string): RelationshipWithName
   `).all(entityId, entityId) as RelationshipWithNames[];
 }
 
+/**
+ * `stopAt` names entities that are reported but not walked THROUGH: they appear
+ * in the result, their own neighbours do not (unless reachable another way).
+ * Optional because `recall`'s spreading shares this walk and must not change.
+ */
 export function getRelatedEntities(
   entityId: string,
-  maxDepth: number = 1
+  maxDepth: number = 1,
+  options: { stopAt?: (entityName: string) => boolean } = {}
 ): Map<string, { depth: number; name: string; type: string | null }> {
   const db = getDatabase();
   const visited = new Map<string, { depth: number; name: string; type: string | null }>();
@@ -65,16 +71,18 @@ export function getRelatedEntities(
     const current = queue.shift()!;
     if (visited.has(current.id) || current.depth > maxDepth) continue;
 
+    let walkThrough = true;
     if (current.id !== entityId) {
       const entity = db.prepare('SELECT name, type FROM entities WHERE id = ?').get(current.id) as { name: string; type: string | null } | undefined;
       if (entity) {
         visited.set(current.id, { depth: current.depth, name: entity.name, type: entity.type });
+        walkThrough = !options.stopAt?.(entity.name);
       }
     } else {
       visited.set(current.id, { depth: 0, name: '', type: null }); // mark as visited
     }
 
-    if (current.depth < maxDepth) {
+    if (walkThrough && current.depth < maxDepth) {
       const related = stmt.all(current.id, current.id, current.id, current.id) as Array<{ related_id: string; name: string; type: string | null }>;
       for (const r of related) {
         if (!visited.has(r.related_id)) {

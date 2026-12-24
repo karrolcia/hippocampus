@@ -1,13 +1,13 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { VERSION } from '../config.js';
+import { config, MIN_CONTEXT_MAX_CHARS, VERSION } from '../config.js';
 import { remember } from './tools/remember.js';
 import { recall } from './tools/recall.js';
 import { forget } from './tools/forget.js';
 import { update } from './tools/update.js';
 import { merge } from './tools/merge.js';
 import { mergeEntities } from './tools/merge-entities.js';
-import { context } from './tools/context.js';
+import { context, serializeContext } from './tools/context.js';
 import { consolidate } from './tools/consolidate.js';
 import { exportMemories } from './tools/export.js';
 import { checkVersion } from './tools/check-version.js';
@@ -185,7 +185,7 @@ export function createMcpServer(scope: Scope): McpServer {
       format: z
         .enum(['full', 'compact', 'wire', 'index'])
         .default('full')
-        .describe('"full" (JSON with all fields), "compact" (grouped markdown), "wire" (minimal shorthand, ~2x fewer tokens than compact), "index" (entity summary only — use context tool to expand). Use compact or wire unless you need observation IDs. When using index format, call the context tool to get full details on entities you need.'),
+        .describe('"full" (JSON with all fields), "compact" (grouped markdown), "wire" (minimal shorthand, ~2x fewer tokens than compact), "index" (entity summary only — use context tool to expand; it returns long entities in pages). Use compact or wire unless you need observation IDs. When using index format, call the context tool to get full details on entities you need.'),
     },
     async (args) => {
       try {
@@ -438,7 +438,12 @@ export function createMcpServer(scope: Scope): McpServer {
 
   server.tool(
     'context',
-    'Get full context about a topic: the entity, its observations, relationships, and related entities. Follows relationship graph to discover connected information.',
+    'Get context about a topic: the entity, its observations (newest first), relationships, and related entities. ' +
+      'The whole response fits a size budget (max_chars). truncated says whether there is more to read: ' +
+      'omitted_observations counts older observations of this entity, and next_offset is what to pass as offset to ' +
+      'read them (null when there are none). A related entity with collapsed set is not here in full, so call ' +
+      'context on its name to read it: "preview" shows the start of its newest observation, "name_only" had no room for one, "append_only" ' +
+      'means it is a log, which is listed but never expanded or followed from here.',
     {
       topic: z
         .string()
@@ -451,18 +456,39 @@ export function createMcpServer(scope: Scope): McpServer {
         .max(3)
         .default(1)
         .describe('How many relationship hops to follow (0-3, default 1)'),
+      max_chars: z
+        .number()
+        .int()
+        .min(0)
+        .refine(n => n === 0 || n >= MIN_CONTEXT_MAX_CHARS, `max_chars must be 0 or at least ${MIN_CONTEXT_MAX_CHARS}`)
+        .optional()
+        .describe(
+          `Size budget for the whole response in characters (server default ${config.contextMaxChars}, minimum ` +
+          `${MIN_CONTEXT_MAX_CHARS}). 0 = no limit, for scripts; an AI client may reject an answer that large.`
+        ),
+      offset: z
+        .number()
+        .int()
+        .min(0)
+        .default(0)
+        .describe(
+          'How many of the newest observations to skip. Pass next_offset from the previous response to keep reading. ' +
+          'Above 0, only observations are returned: relationships and related entities come with the first page.'
+        ),
     },
     async (args) => {
       try {
         const result = await context({
           topic: args.topic,
           depth: args.depth,
+          maxChars: args.max_chars,
+          offset: args.offset,
         });
         return {
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify(result, null, 2),
+              text: serializeContext(result),
             },
           ],
         };

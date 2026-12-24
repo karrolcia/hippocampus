@@ -392,7 +392,7 @@ You're responsible for uptime and physical security. See [SECURITY.md](SECURITY.
 | `remember` | Store a fact, preference, or piece of context. Optional `kind` classification (fact, decision, question, preference, or custom) and `importance` weighting. Reports overlapping observations so the AI can consolidate incrementally. Returns `version_hash` for cache invalidation. |
 | `recall` | Search memories by semantic similarity + keyword match. Filter by `type`, `kind`, `since`. Use `spread: true` to follow relationships and discover connected memories. Includes `version_hash` per entity in all formats. |
 | `get_observation` | Read ONE observation by its `observation_id` — the only id-taking tool that does not destroy anything. Use it to see what an id addresses before `merge` or `forget`. Bounded to the single row named; leaves `recall_count` untouched, unlike `recall`. |
-| `context` | Get everything about a topic — observations, relationships, related entities. Includes `version_hash`. |
+| `context` | Get a topic with what surrounds it — observations, relationships, related entities — inside a size budget (`max_chars`). Says what it left out and pages with `offset`. Includes `version_hash`. |
 | `update` | Replace an existing observation with new content. Returns `version_hash`. |
 | `forget` | Permanently delete a memory or entity (secure deletion) |
 | `merge` | Merge multiple observations into one (atomic consolidation). Returns `version_hash`. |
@@ -405,6 +405,8 @@ You're responsible for uptime and physical security. See [SECURITY.md](SECURITY.
 `since` is a UTC lower bound and accepts `YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS`, `2026-08-25T10:36:55` (no zone — read as UTC), and ISO-8601 with a zone (`2026-08-25T10:36:55Z`, `2026-08-25T13:36:55+03:00` — offsets are converted, not stripped). A value that can't be parsed is an **error**, never an empty result set: on a "what landed since my last run" query, silently returning nothing is indistinguishable from nothing having landed, and that's the one answer a memory server must never guess at.
 
 The AI calls these tools naturally. You don't manage memory manually — you just talk to your AI and it remembers.
+
+`context` keeps the whole response under `max_chars` (default 40,000). The entity you asked for comes first, newest observations first; related entities follow with their names and a short preview of the newest observation each. Call `context` on a name to read one. `truncated` is on every response. When older observations were left out, pass `next_offset` as `offset` to read on. A related entity marked `collapsed: "append_only"` is a log: it is listed, never expanded. Scripts that need a whole entity pass `max_chars: 0`.
 
 ### Spreading activation
 
@@ -430,7 +432,7 @@ Each match's `content` is **capped at 200 characters** — anything longer comes
 
 Dedup on write is destructive: a >= 0.85 match whose stored content is shorter is deleted and replaced. That is right for a fact being restated with more detail, and wrong for a log — two dated entries sharing a template can clear 0.85 on the template alone. Two guards bound it:
 
-- **Append-only entities.** Entity names matching a prefix in `HIPPO_APPEND_ONLY_PREFIXES` (default `ops:daily-log:,ops:session-check,synthesis:`) are exempt from dedup entirely — nothing is skipped, nothing is deleted. The same setting governs all three protections — the dedup exemption here, the `consolidate` exclusion above, and the staleness suppression in [Reconsolidation hints](#reconsolidation-hints) — so turning it off re-enables all three. Set it to your own log namespaces. Leaving it unset or blank keeps the defaults — blank cannot mean "off", because a compose file forwarding an unset variable would otherwise silently disable the protection; to actually turn exemptions off, set it to the literal `none`.
+- **Append-only entities.** Entity names matching a prefix in `HIPPO_APPEND_ONLY_PREFIXES` (default `ops:daily-log:,ops:session-check,synthesis:`) are exempt from dedup entirely — nothing is skipped, nothing is deleted. The same setting governs the dedup exemption here, the `consolidate` exclusion above, the staleness suppression in [Reconsolidation hints](#reconsolidation-hints), and whether `context` lists a related log instead of expanding it, so turning it off changes all four. Set it to your own log namespaces. Leaving it unset or blank keeps the defaults — blank cannot mean "off", because a compose file forwarding an unset variable would otherwise silently disable the protection; to actually turn exemptions off, set it to the literal `none`.
 - **Same-day scoping.** Everywhere else, dedup only considers observations created on the same UTC calendar day. Entries written on different days can never evict each other, however similar they look.
 
 `consolidate` respects the same boundary: append-only entities are excluded from all four of its modes, so a log entity is never returned as a merge cluster, a `prune`/`compress`/`refresh` candidate, a contradiction pair, or an entity-resolution match. The count comes back as `excluded_append_only` and is named in the message — the drop is never silent. Pass `include_append_only: true` to inspect them anyway, which is worth doing occasionally to catch accidental double-writes, since these entities no longer dedup on write.
@@ -478,6 +480,7 @@ For systematic first-session extraction, the `onboard` tool returns a structured
 | `HIPPO_OAUTH_USER` | No | — | OAuth login username |
 | `HIPPO_OAUTH_PASSWORD_HASH` | No | — | SHA-256 hash of OAuth password |
 | `RATE_LIMIT_RECALL` | No | `60` | `/mcp` requests per minute per client address (all tools). Not forwarded by `docker-compose.yml`, so under compose the default applies |
+| `HIPPO_CONTEXT_MAX_CHARS` | No | `40000` | Size budget for one `context` response, in characters. `0` = no limit, otherwise at least 4000 |
 | `HIPPO_CONTEXT_MAX_OBSERVATIONS` | No | `100` | Max observations in `hippocampus://context` resource |
 | `TRANSFORMERS_CACHE` | No | System default | Embedding model cache directory |
 

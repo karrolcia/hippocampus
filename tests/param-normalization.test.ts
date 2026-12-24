@@ -145,6 +145,11 @@ describe('normalizeParams — unit', () => {
     );
   });
 
+  test('context: a misspelled paging argument is refused, not answered with page 1', () => {
+    assert.deepEqual(normalizeParams('context', { topic: 'x', maxChars: 0, offset: 3 }), { topic: 'x', max_chars: 0, offset: 3 });
+    assert.throws(() => normalizeParams('context', { topic: 'x', ofset: 3 }), /unrecognized argument "ofset"/);
+  });
+
   test('recall strict error names the key and the accepted args, never the value', () => {
     // The error echoes into client logs, and on `recall` the stripped value is
     // frequently a search query. Assert the value is absent, not just that the
