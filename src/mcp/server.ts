@@ -1,8 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { config, MIN_CONTEXT_MAX_CHARS, VERSION } from '../config.js';
 import { remember } from './tools/remember.js';
-import { recall } from './tools/recall.js';
+import { recall, type RecallAnswer } from './tools/recall.js';
 import { forget } from './tools/forget.js';
 import { update } from './tools/update.js';
 import { merge } from './tools/merge.js';
@@ -15,6 +16,7 @@ import { getObservation } from './tools/get-observation.js';
 import { onboard } from './tools/onboard.js';
 import { registerContextResources } from './resources/context.js';
 import { normalizeParams } from './param-normalization.js';
+import { MAX_QUERY_CHARS, recordLookup, type Lookup } from '../db/lookups.js';
 import { IMPORTANCE_MAX, IMPORTANCE_MIN, IMPORTANCE_NEUTRAL } from '../db/observations.js';
 import { TOOL_MIN_SCOPE, scopeAllows, scopeRefusal, type Scope } from '../auth/scopes.js';
 
@@ -37,6 +39,12 @@ export function createMcpServer(scope: Scope): McpServer {
     },
     { maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS }
   );
+
+  // One server per connection, so this ties a lookup to the ones after it (D36).
+  // Answers are recorded where they are made; every kind of refusal and error in
+  // recordFailedLookups, because a call refused for its arguments never gets here.
+  const connection = randomUUID();
+  const record = (lookup: Omit<Lookup, 'connection'>) => recordLookup({ connection, ...lookup });
 
   server.tool(
     'remember',
@@ -198,6 +206,8 @@ export function createMcpServer(scope: Scope): McpServer {
         if (args.kind !== undefined && !recallKind) {
           throw new Error('kind filter must not be empty after removing control characters');
         }
+        const started = Date.now();
+        let answer: RecallAnswer = { entities: [] };
         const result = await recall({
           query: args.query,
           limit: args.limit,
@@ -206,12 +216,23 @@ export function createMcpServer(scope: Scope): McpServer {
           kind: recallKind,
           spread: args.spread,
           format: args.format,
+        }, seen => { answer = seen; });
+        const text = JSON.stringify(result, null, 2);
+        record({
+          tool: 'recall',
+          query: args.query,
+          end: result.degraded ? 'degraded' : result.count === 0 ? 'nothing_found' : 'found',
+          started,
+          chars: text.length,
+          format: args.format,
+          filters: (['type', 'since', 'kind'] as const).filter(name => args[name] !== undefined),
+          ...answer,
         });
         return {
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify(result, null, 2),
+              text,
             },
           ],
         };
@@ -440,7 +461,9 @@ export function createMcpServer(scope: Scope): McpServer {
 
   server.tool(
     'context',
-    'Get context about a topic: the entity, its observations (newest first), relationships, and related entities. ' +
+    'Open an entity by its name: its observations (newest first), relationships, and related entities. ' +
+      'matched says how the name was found: "exact", "name_contains" (one of the entities with the topic in their name, ' +
+      'so check it is the one you meant), or "none", where nothing is opened and closest lists the nearest names. ' +
       'The whole response fits a size budget (max_chars). truncated says whether there is more to read: ' +
       'omitted_observations counts older observations of this entity, and next_offset is what to pass as offset to ' +
       'read them (null when there are none). A related entity with collapsed set is not here in full, so call ' +
@@ -451,7 +474,7 @@ export function createMcpServer(scope: Scope): McpServer {
         .string()
         .min(1)
         .max(200)
-        .describe('Topic or entity name to get context for'),
+        .describe('Entity name, or a part of it. To search by subject, use recall.'),
       depth: z
         .number()
         .min(0)
@@ -480,17 +503,30 @@ export function createMcpServer(scope: Scope): McpServer {
     },
     async (args) => {
       try {
+        const started = Date.now();
         const result = await context({
           topic: args.topic,
           depth: args.depth,
           maxChars: args.max_chars,
           offset: args.offset,
         });
+        const text = serializeContext(result);
+        // A later page is more of the same answer, not another lookup.
+        if (args.offset === 0) {
+          record({
+            tool: 'context',
+            query: args.topic,
+            end: result.matched === 'exact' ? 'found' : result.matched === 'none' ? 'no_such_name' : 'name_contains',
+            started,
+            chars: text.length,
+            entities: result.entity ? [result.entity.name] : result.closest,
+          });
+        }
         return {
           content: [
             {
               type: 'text' as const,
-              text: serializeContext(result),
+              text,
             },
           ],
         };
@@ -510,7 +546,7 @@ export function createMcpServer(scope: Scope): McpServer {
 
   server.tool(
     'consolidate',
-    'Identify groups of similar or overlapping memories that could be merged into fewer, denser observations. Returns clusters — review each cluster and use merge to consolidate. "sleep" mode runs batch lifecycle analysis: identifies observations to compress (redundant), prune (never recalled), or refresh (actively used but stale). Append-only entities (log-style namespaces) are excluded from every mode and never proposed for merging, pruning or refreshing — dated entries that share a format are not duplicates. The count is disclosed as excluded_append_only.',
+    'Identify groups of similar or overlapping memories that could be merged into fewer, denser observations. Returns clusters — review each cluster and use merge to consolidate. "sleep" mode runs batch lifecycle analysis: identifies observations to compress (redundant), prune (never recalled), or refresh (actively used but stale). Append-only entities (log-style namespaces) are excluded from every mode and never proposed for merging, pruning or refreshing — dated entries that share a format are not duplicates. The count is disclosed as excluded_append_only. "misses" is about lookups instead of memories: how often recall and context did not lead to what was asked for, and what was opened next.',
     {
       entity: z
         .string()
@@ -524,15 +560,15 @@ export function createMcpServer(scope: Scope): McpServer {
         .default(0.8)
         .describe('Cosine similarity threshold for clustering (0.5-1.0, default 0.8). Lower = more aggressive grouping.'),
       mode: z
-        .enum(['observations', 'entities', 'contradictions', 'sleep'])
+        .enum(['observations', 'entities', 'contradictions', 'sleep', 'misses'])
         .default('observations')
-        .describe('"observations" (default) finds similar observations to merge. "entities" finds entity names that likely refer to the same thing. "contradictions" finds same-topic observations with conflicting content. "sleep" runs batch lifecycle analysis — identifies compress/prune/refresh candidates.'),
+        .describe('"observations" (default) finds similar observations to merge. "entities" finds entity names that likely refer to the same thing. "contradictions" finds same-topic observations with conflicting content. "sleep" runs batch lifecycle analysis — identifies compress/prune/refresh candidates. "misses" reports lookups that failed or probably did; it uses only age_days.'),
       age_days: z
         .number()
         .min(1)
         .max(365)
         .default(30)
-        .describe('Minimum age in days for sleep mode candidates (default 30). Only observations older than this are analyzed.'),
+        .describe('Minimum age in days for sleep mode candidates (default 30). Only observations older than this are analyzed. In misses mode: how many days back to look.'),
       include_append_only: z
         .boolean()
         .optional()
@@ -733,6 +769,9 @@ export function createMcpServer(scope: Scope): McpServer {
   // Lenient inbound param-name handling — see param-normalization.ts.
   installParamNormalization(server);
 
+  // After it, so its wrapper runs around it: an argument that is refused there is a failed lookup too.
+  recordFailedLookups(server, connection);
+
   // Scope last, so its wrapper runs FIRST: a read-only client calling
   // `forget({bogus: 1})` gets the scope refusal, not a strict-args error that
   // would tell it how to shape a call it is not allowed to make.
@@ -791,6 +830,46 @@ type CallToolRequest = {
   params?: { name?: string; arguments?: unknown };
 };
 type RequestHandler = (request: CallToolRequest, extra: unknown) => unknown;
+
+/**
+ * Records every `recall` and `context` that ends in an error, including the ones
+ * refused before their handler runs: an unknown argument, a query that is too
+ * long. Those are exactly the calls nobody hears about (D36).
+ */
+function recordFailedLookups(server: McpServer, connection: string): void {
+  const handlers = (server as unknown as {
+    server: { _requestHandlers: Map<string, RequestHandler> };
+  }).server._requestHandlers;
+  const original = handlers.get('tools/call');
+  if (!original) {
+    throw new Error('lookups: SDK tools/call handler not found. Install after tool registrations.');
+  }
+  handlers.set('tools/call', async (request, extra) => {
+    const tool = request?.params?.name;
+    if (tool !== 'recall' && tool !== 'context') return original(request, extra);
+    const started = Date.now();
+    const failed = (message: string, thrown: boolean) => {
+      const args = (request.params?.arguments ?? {}) as Record<string, unknown>;
+      if (tool === 'context' && Number(args.offset) > 0) return; // a later page, as in the handler
+      const query = tool === 'recall' ? args.query : args.topic ?? args.entity ?? args.entity_name ?? args.entityName;
+      // Our own check of argument names throws; the SDK answers a value outside
+      // the schema with its code for invalid params.
+      const reason = thrown ? 'unknown_argument' : /^MCP error -32602|^Error: (Invalid "since"|kind filter)/.test(message) ? 'invalid_argument' : 'failed';
+      recordLookup({
+        connection, tool, end: 'error', reason, started, chars: message.length, entities: [],
+        query: typeof query === 'string' ? query.slice(0, MAX_QUERY_CHARS) : '',
+      });
+    };
+    try {
+      const result = await original(request, extra) as { isError?: boolean; content?: Array<{ text?: string }> };
+      if (result?.isError) failed(result.content?.[0]?.text ?? '', false);
+      return result;
+    } catch (error) {
+      failed(error instanceof Error ? error.message : '', true);
+      throw error;
+    }
+  });
+}
 
 /**
  * Wraps the SDK's `tools/call` request handler so inbound `params.arguments`

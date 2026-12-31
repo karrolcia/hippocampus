@@ -7,6 +7,7 @@ import {
 } from '../../db/observations.js';
 import { deleteEmbedding, deleteEmbeddingsByEntity } from '../../embeddings/embedder.js';
 import { deleteRelationshipsByEntity } from '../../db/relationships.js';
+import { clearQueriesAbout } from '../../db/lookups.js';
 
 export interface ForgetInput {
   entity?: string;
@@ -46,7 +47,10 @@ export function forget(input: ForgetInput): ForgetResult {
     // Delete embedding first — cascade from observation deletion would hide the count
     const embDeleted = deleteEmbedding(input.observation_id);
     const obsDeleted = deleteObservation(input.observation_id);
-    if (obsDeleted && target) updateEntityTimestamp(target.entity_id);
+    if (obsDeleted && target) {
+      updateEntityTimestamp(target.entity_id);
+      clearQueriesAbout(target.entity_id);
+    }
     return {
       success: obsDeleted,
       message: obsDeleted
@@ -83,6 +87,7 @@ export function forget(input: ForgetInput): ForgetResult {
     const embDeleted = deleteEmbedding(target.id);
     const obsDeleted = deleteObservation(target.id);
     updateEntityTimestamp(entity.id);
+    clearQueriesAbout(entity.id);
     return {
       success: obsDeleted,
       message: `Deleted 1 observation from entity "${input.entity}" (matched by content). Entity kept.`,

@@ -142,6 +142,12 @@
   - **Load:** D33, `tests/recall-named-entity.test.ts`.
   - **Assumes:** the owner agrees to a temporary encrypted copy on the same host.
   - **Done:** the numbers are in D33, and the branch is merged or closed.
+- [ ] **A name that shares several ordinary words with the query is still missed** [quick]: D33 lets a name in through a distinctive word. When each word is common in the texts, none counts, even if the query holds three of the name's words in a row. Seen on a real search on 2026-12-24.
+  - **Helps:** When I ask for a piece by most of its title, I want it to be found, so I do not doubt that I stored it.
+  - **Learn:** that search finds its entity, and in a replay of real searches (as for D33) most changed answers are better.
+  - **Decide first:** words in a row from the name, or a number of shared words weighed by how rare they are together.
+  - **Load:** D33, `findNamedEntities`.
+  - **Done:** a test on invented data with common words only; the replay numbers in D33's follow-up entry.
 - [ ] **Leftovers of the name rule in `recall`** [quick]: after the real-data test, and only if it shows one of them matters. Dates that repeat or swap the same numbers (rank a name that holds the whole query as consecutive parts first); the row an entity comes with, when a row repeating its name beats the one that answers the question; long queries on a non-Latin store (one pass over the texts for all words); capital `İ`.
 - [ ] **Make `recall` faster than it was** [session]: keep the vectors in memory instead of decrypting and parsing them on every search.
   - **Helps:** When my AI looks things up several times in a row, I want that to take no noticeable time, so it looks instead of guessing.
@@ -150,15 +156,38 @@
   - **Assumes:** every write goes through this process (verify: the backup and drill only read), so a cache can be dropped on write.
   - **Decide first:** plain vectors held in memory between searches; today they are there only during one.
   - **Done:** same answers on random comparisons, median under 200 ms on the server.
-- [ ] **Links that say what they mean** [session]: a `relate(from, to, type)` tool and a way to remove one link.
-  - **Helps:** When I look at how my projects connect, I want each line to mean something I agreed to, so I can see what feeds or blocks what instead of what was once mentioned nearby.
-  - **Learn:** the share of links in the curated tier that are typed, and whether `context` on a project returns its typed neighbours first. If nobody types links after a month, the model has to propose them and the owner only confirms.
-  - **Why:** every link today is `relates_to`, written by a name match in `remember`. There is no tool to add a meaning or to remove a wrong link.
-  - **Where:** `src/mcp/tools/`, `src/db/relationships.ts`, `src/mcp/tools/remember.ts` (`detectAndCreateRelationships`), `src/auth/scopes.ts`, `TOOL_PARAMS`.
-  - **Load:** D32, D28 (a new tool needs a scope entry or the server refuses to start).
-  - **Decide first (owner):** the small set of link kinds, and whether a link confirmed on a map is written back here.
-  - **Assumes:** automatic mention links stay, marked as such, because `spread: true` depends on them (verify: tests in `tests/new-features.test.ts`).
-  - **Done:** a typed link can be created, listed by `context` ahead of mention links, and removed; mention links are distinguishable; a `write:` token can add but not remove.
+- [ ] **Notice every failed lookup, and say so when a name does not exist (D36)** [session]: record lookups in the encrypted database, report the misses through `consolidate mode: "misses"`, and stop `context` from opening a guess.
+  - **Helps:** When my AI looks something up and does not get it, I want that noticed without me, so the same lookup works next time instead of failing for months.
+  - **Learn:** the share of lookups without a sign of a miss, per week; and how many failed searches were followed by opening the right entity.
+  - **Locked:** no fix happens by itself in this step; queries never reach the server log; nothing to confirm by hand.
+  - **Assumes:** clients that open a new connection for every call (scripts) can be counted but not followed from one call to the next.
+  - **After deploy:** the weekly pass asks for `mode: "misses"` and puts what it finds in its report. Without that caller this only fills a table.
+  - **Done:** a miss in a real session shows up in the report with what was opened next; a name that does not exist returns `success: false` and the closest names; rows expire; forgetting something takes the words of the lookups about it away.
+- [ ] **Learn which words mean which entity (D36, second step)** [session]: a failed search followed by opening the right entity makes those words find it next time. A weekly replay of the real failed lookups keeps what helps and undoes the rest.
+  - **Helps:** When I call something by a name I never wrote down, I want it found the second time, so I only have to be understood once.
+  - **Learn:** the same share, before and after; a replay in which any lookup gets worse undoes the change.
+  - **Decide first:** after two weeks of rows, are there at least 10 clear pairs and `rephrasings` that hold on reading, and that today's `recall` still misses? If not, this is not built. Past lookups from one computer give 2 in 28 days.
+  - **Assumes:** opening an entity after a failed search means it was the one that was meant (verify on the pairs in the report before building).
+  - **Load:** D33, D36.
+  - **Done:** the pairs apply by themselves, are undone by themselves, and never delete or merge a memory.
+- [ ] **Neighbours in the order they are used** [quick]: `context` lists linked entities by when they were last used, not by when the link was made. Learns by itself; nobody confirms anything.
+  - **Helps:** When my AI opens one thing, I want what I am working with now to be at the top, so it follows the thread instead of searching again or guessing.
+  - **Learn:** the share of searches that are followed by another search instead of by opening something. In past sessions: 539 of 909. The order also has to hold up in the replay: of 169 next openings, the opened entity was among the first five neighbours 11% of the time in the order of today, 35% in this order (without logs 14% and 21%, 107 openings).
+  - **Why not a table of pairs that strengthen:** D35.
+  - **Assumes:** opening an entity can be recorded cheaply (verify: `last_recalled_at` is set by `recall`, probably not by `context`).
+  - **Where:** `src/mcp/tools/context.ts`, `src/db/relationships.ts`.
+  - **Load:** D32, D35.
+  - **Done:** `relationships` and `related_entities` come most recently used first; a store with no use yet answers as before; tests for both.
+- [ ] **Links that say what they mean** [session]: the AI that writes a memory states the kind when it knows it: `feeds`, `blocks` or `same_idea`, as an optional field of `remember`.
+  - **Helps:** When I look at how my projects connect, I want to see what feeds or blocks what, so I can decide what to move first.
+  - **Learn:** the share of new memories that state a link, and how often the owner overrules one. Under 5% stated after a month: the field goes.
+  - **Locked:** no confirmation queue. The owner can overrule a link once, and it stays overruled.
+  - **Assumes:** automatic mention links stay, because `spread: true` depends on them (verify: `tests/new-features.test.ts`).
+  - **Done:** a stated link is stored with its kind, listed ahead of unstated ones, and can be overruled for good; a `write:` token can state but not overrule.
+- [ ] **Mention links see only the 500 most recently changed entities** [quick]: `detectAndCreateRelationships` asks for `limit: 500`, so in a store of 1,300 a memory that names an older entity gets no link, silently. Found while planning the item above.
+  - **Helps:** When I mention something I have not touched for months, I want it connected, because that is exactly what I would forget to look for.
+  - **Decide first:** whether more mention links help at all once links learn; the median entity has 2, the busiest 401.
+  - **Done:** every entity is considered, and the time of one `remember` does not grow noticeably.
 - [ ] **Browse without a query** [session]: list entities by name prefix or type, with what changed since a date.
   - **Helps:** When I open a memory I have not looked at for a while, or someone else's, I want to see what is in it and what is new, so I can find my way without knowing what to search for.
   - **Learn:** how often a session starts from the list and then opens one entity, against starting with `recall`. Same four lookups as above for tokens.

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { getDatabase } from '../../db/index.js';
+import { moveLookups } from '../../db/lookups.js';
 import { findEntityByName, findEntityById, findOrCreateEntity, deleteEntity, updateEntityTimestamp } from '../../db/entities.js';
 import { moveObservationsToEntity } from '../../db/observations.js';
 import { moveEmbeddingsToEntity } from '../../embeddings/embedder.js';
@@ -67,6 +68,8 @@ export function mergeEntities(input: MergeEntitiesInput): MergeEntitiesResult {
       // Move and deduplicate relationships
       const relUpdated = mergeRelationships(source.id, targetEntity.id);
       totalRelationships += relUpdated;
+
+      moveLookups(source.id, targetEntity.id);
 
       // Delete the now-empty source entity
       deleteEntity(source.id);

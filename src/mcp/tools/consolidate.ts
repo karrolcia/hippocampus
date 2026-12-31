@@ -5,11 +5,12 @@ import { cosineSimilarity } from '../../embeddings/similarity.js';
 import { computeRedundancyScores } from '../../embeddings/subspace.js';
 import { isAppendOnlyEntity } from '../../config.js';
 import { parseStoredTimestamp } from '../../db/timestamps.js';
+import { reportMisses, type MissesResult } from './misses.js';
 
 export interface ConsolidateInput {
   entity?: string;
   threshold?: number;
-  mode?: 'observations' | 'entities' | 'contradictions' | 'sleep';
+  mode?: 'observations' | 'entities' | 'contradictions' | 'sleep' | 'misses';
   age_days?: number;
   include_append_only?: boolean;
 }
@@ -154,7 +155,7 @@ class UnionFind {
   }
 }
 
-export async function consolidate(input: ConsolidateInput): Promise<ConsolidateResult | EntityResolutionResult | ContradictionResult | SleepResult> {
+export async function consolidate(input: ConsolidateInput): Promise<ConsolidateResult | EntityResolutionResult | ContradictionResult | SleepResult | MissesResult> {
   if (input.mode === 'entities') {
     return resolveEntities(input.threshold ?? 0.7, input.include_append_only);
   }
@@ -163,6 +164,9 @@ export async function consolidate(input: ConsolidateInput): Promise<ConsolidateR
   }
   if (input.mode === 'sleep') {
     return sleepMode(input);
+  }
+  if (input.mode === 'misses') {
+    return reportMisses(input.age_days ?? 30);
   }
   return consolidateObservations(input);
 }

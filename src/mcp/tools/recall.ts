@@ -150,7 +150,13 @@ function describeEmbeddingFailure(err: unknown): string {
 const DEGRADED_NOTICE_WIRE = '#DEGRADED semantic search unavailable — keyword-only results, may be incomplete';
 const DEGRADED_NOTICE_COMPACT = '**DEGRADED** — semantic search unavailable; these are keyword-only matches and may be incomplete.';
 
-export async function recall(input: RecallInput): Promise<RecallResult | RecallCompactResult | RecallIndexResult> {
+/** What the caller of the tool cannot read from every format: entities in order of the answer, and the highest raw cosine. */
+export interface RecallAnswer {
+  entities: string[];
+  bestSimilarity?: number;
+}
+
+export async function recall(input: RecallInput, onAnswer?: (answer: RecallAnswer) => void): Promise<RecallResult | RecallCompactResult | RecallIndexResult> {
   // Normalize once, here, and feed both search paths from the same variable:
   // the semantic and keyword halves compare `created_at >= ?` independently, so
   // a bound normalized in only one of them would return half an answer. Throws
@@ -449,6 +455,12 @@ export async function recall(input: RecallInput): Promise<RecallResult | RecallC
   // same reason the search used to have one — and it is the only one left,
   // since D22 made the search return its composite instead of stripping it.
   const limited: MemoryResult[] = selected.map(({ rank, ...rest }) => rest);
+
+  const similarities = limited.flatMap(m => m.similarity ?? []);
+  onAnswer?.({
+    entities: [...new Set(limited.map(m => m.entity))],
+    bestSimilarity: similarities.length > 0 ? Math.max(...similarities) : undefined,
+  });
 
   // Track access for recall-frequency analysis
   if (limited.length > 0) {

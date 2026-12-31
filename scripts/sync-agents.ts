@@ -705,9 +705,9 @@ export async function cmdPull(
         // instruction written to disk would become the agent's SKILL.md.
       }>("context", { topic: entity, depth: 0, max_chars: 0 });
 
-      // `context` resolves `topic` FUZZILY: production answers a request for
-      // `agent:signal-sca` with `agent:signal-scan` and `success: true`
-      // (verified live 2026-09-02). Trusting the name we sent would write one
+      // `context` also opens a name that only CONTAINS `topic`: a request for
+      // `agent:signal-sca` gets `agent:signal-scan` and `success: true` (verified
+      // live 2026-09-02; servers before D36 opened the closest text as well). Trusting the name we sent would write one
       // agent's instruction into another agent's SKILL.md, under a name nobody
       // stored. A failure rather than a skip — a skip means nothing was there,
       // this means the wrong thing was.

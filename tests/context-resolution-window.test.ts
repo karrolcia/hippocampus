@@ -92,13 +92,10 @@ describe('context() sees the raw-best match even when boosted rows fill the wind
     assert.ok(bySimilarity[0].similarity >= SEMANTIC_THRESHOLD, 'the strong match must clear the threshold');
   });
 
-  test('context resolves to the strong match, not to a boosted decoy or to absence', async () => {
+  test('context suggests the strong match first, ahead of every boosted decoy', async () => {
     const result = await context({ topic: TOPIC });
-    assert.equal(result.success, true, `context reported absence: ${result.message}`);
-    assert.equal(
-      result.entity?.name,
-      'win:strong-match',
-      'context resolved from a weighted window rather than from the raw ordering'
-    );
+    assert.equal(result.entity, undefined, 'a guess was opened (D36)');
+    assert.equal(result.closest[0], 'win:strong-match', 'suggested from a weighted window rather than from the raw ordering');
+    assert.equal(new Set(result.closest).size, result.closest.length);
   });
 });

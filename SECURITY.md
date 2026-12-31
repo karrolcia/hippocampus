@@ -160,6 +160,7 @@ The last row is one counter for the single account. Per-address limits alone are
 - `PRAGMA secure_delete = ON` (zeros freed pages)
 - Periodic `VACUUM` to reclaim + re-encrypt space
 - Full wipe: delete database file entirely
+- What was looked up is stored too (query, how it ended, which entities came back; no memory text), for `HIPPO_LOOKUP_DAYS` days, 90 unless set, `0` for none. Deleting an entity clears the query of every lookup that returned it or contains its name; forgetting one memory clears those that returned its entity. A query that describes the thing in other words, and returned something else, stays until it expires, and so does one that only names an entity that was merged into another before that one was deleted. Anyone with a `read` token can read recorded queries through `consolidate`, as they can read every memory.
 
 ### 10. Backup Security
 - Nightly `VACUUM INTO` snapshot taken inside the container. The copy keeps the database's own encryption (measured: the cipher is ChaCha20, the driver default; see ROADMAP).
@@ -170,7 +171,7 @@ The last row is one counter for the single account. Per-address limits alone are
 
 ### 11. Privacy-Aware Logging
 - **Log:** auth events, tool calls (tool name + timestamp + entity name only), errors
-- **Never log:** memory content, observation text, embeddings, tokens, passphrase
+- **Never log:** memory content, queries, observation text, embeddings, tokens, passphrase
 
 ---
 

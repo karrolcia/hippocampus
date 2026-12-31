@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3-multiple-ciphers';
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 const SCHEMA_V1_SQL = `
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -102,6 +102,44 @@ CREATE INDEX IF NOT EXISTS idx_oauth_tokens_expires ON oauth_tokens(expires_at);
 CREATE INDEX IF NOT EXISTS idx_oauth_auth_codes_expires ON oauth_auth_codes(expires_at);
 `;
 
+// Forgetting an entity takes the words of the lookups about it away. A trigger,
+// because the links it reads are removed by the cascade of the same delete.
+// Queries that contain its name too; `deleteEntity` repeats that for letters
+// outside A-Z, and this is what an older version running on this schema has.
+const SCHEMA_V8_SQL = `
+CREATE TABLE IF NOT EXISTS lookups (
+  id INTEGER PRIMARY KEY,
+  connection TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  query TEXT NOT NULL,
+  ended TEXT NOT NULL,
+  started INTEGER NOT NULL,
+  answered INTEGER NOT NULL,
+  chars INTEGER NOT NULL,
+  filters TEXT NOT NULL,
+  format TEXT,
+  reason TEXT,
+  best_similarity REAL
+);
+
+CREATE TABLE IF NOT EXISTS lookup_entities (
+  lookup_id INTEGER NOT NULL REFERENCES lookups(id) ON DELETE CASCADE,
+  entity_id TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  PRIMARY KEY (lookup_id, entity_id)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_lookups_answered ON lookups(answered);
+CREATE INDEX IF NOT EXISTS idx_lookup_entities_entity ON lookup_entities(entity_id);
+
+CREATE TRIGGER IF NOT EXISTS clear_lookups_of_entity BEFORE DELETE ON entities
+BEGIN
+  UPDATE lookups SET query = ''
+  WHERE id IN (SELECT lookup_id FROM lookup_entities WHERE entity_id = OLD.id)
+     OR (OLD.name <> '' AND instr(lower(query), lower(OLD.name)) > 0);
+END;
+`;
+
 export function initializeSchema(db: Database.Database): void {
   db.exec(SCHEMA_V1_SQL);
 
@@ -139,6 +177,12 @@ export function initializeSchema(db: Database.Database): void {
   if (currentVersion < 7) {
     // V7: persist OAuth state (clients, auth codes, tokens) to survive container restarts
     db.exec(SCHEMA_V7_SQL);
+  }
+
+  if (currentVersion < 8) {
+    // V8: how lookups ended (D36). New tables only, so an older version still
+    // runs on a database that has them.
+    db.exec(SCHEMA_V8_SQL);
   }
 
   if (!versionRow) {
